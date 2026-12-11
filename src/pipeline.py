@@ -1,7 +1,7 @@
 """Prompts and solving pipelines shared by validation and test notebooks."""
 from pathlib import Path
 
-from utils import (OUTPUTS, PRELUDE, PRELUDE_V3, write_prompts, load_outputs, run_generation,
+from utils import (OUTPUTS, PRELUDE, PRELUDE_V3, PRELUDE_V4, write_prompts, load_outputs, run_generation,
                    extract_answer, to_target_format, exec_code, code_answer)
 
 COT = ("Розв'яжи задачу з математики для 5 класу. Міркуй коротко крок за кроком, "
@@ -36,7 +36,12 @@ POT_RULES_V3 = (
     "Задача: {q}"
 )
 
-VERSIONS = {2: (POT_RULES, PRELUDE), 3: (POT_RULES_V3, PRELUDE_V3)}
+POT_RULES_V4 = POT_RULES_V3.replace(
+    "- Десяткові числа з умови записуй рядком з крапкою: Fraction(\"2.5\").\n",
+    "- Цілі числа пиши як звичайні int. Десяткові числа з умови записуй рядком з крапкою: Fraction(\"2.5\").\n")
+assert POT_RULES_V4 != POT_RULES_V3
+
+VERSIONS = {2: (POT_RULES, PRELUDE), 3: (POT_RULES_V3, PRELUDE_V3), 4: (POT_RULES_V4, PRELUDE_V4)}
 
 # hand-written format example (not from the dataset)
 EX_Q = ("У магазині було 12,5 кг цукру. Продали 3,75 кг, а решту розклали порівну "
@@ -64,13 +69,19 @@ def build_pot(statement, version=2):
             {"role": "assistant", "content": EX_A},
             {"role": "user", "content": rules.format(q=statement)}]
 
+def solve_cot(model, df, tag, max_tokens=768):
+    inp, out = OUTPUTS / f"{tag}_cot_prompts.jsonl", OUTPUTS / f"{tag}_{_key(model)}_cot.jsonl"
+    write_prompts(df, lambda r: COT.format(q=r.statement), inp)
+    run_generation(model, inp, out, max_tokens=max_tokens)
+    outs = load_outputs(out)
+    return {i: to_target_format(extract_answer(outs[i][0]), s) for i, s in zip(df.id, df.statement)}
 
 def solve_pot(model, df, tag, version=2, max_tokens=768):
     """PoT with one repair round: failed code is sent back to the model with the error."""
     k, prelude, v = _key(model), VERSIONS[version][1], f"pot{version}"
     inp, out = OUTPUTS / f"{tag}_{v}_prompts.jsonl", OUTPUTS / f"{tag}_{k}_{v}.jsonl"
     write_prompts(df, lambda r: build_pot(r.statement, version), inp)
-    run_generation(model, inp, out, max_tokens=max_tokens)
+    run_generation(model, fix_inp, fix_out, max_tokens=max_tokens, batch_size=4)
     outs = load_outputs(out)
     res = {i: exec_code(outs[i][0], prelude=prelude) for i in df.id}
 
@@ -81,7 +92,7 @@ def solve_pot(model, df, tag, version=2, max_tokens=768):
         write_prompts(bad, lambda r: build_pot(r.statement, version) + [
             {"role": "assistant", "content": outs[r.id][0]},
             {"role": "user", "content": FIX.format(err=res[r.id][1])}], fix_inp)
-        run_generation(model, fix_inp, fix_out, max_tokens=max_tokens)
+        run_generation(model, fix_inp, fix_out, max_tokens=max_tokens, batch_size=4)
         fixed = load_outputs(fix_out)
         for i in bad.id:
             res[i] = exec_code(fixed[i][0], prelude=prelude)
