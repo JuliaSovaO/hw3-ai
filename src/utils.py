@@ -106,3 +106,28 @@ def run_generation(model, inp, out, overwrite=False, **kw):
         print("\n".join(lines[:15]))
         raise RuntimeError("generation failed")
     print(res.stdout.strip().splitlines()[-1])
+
+def run_code(text, timeout=5):
+    """Execute the last ```python block from model output; return the last printed line."""
+    blocks = re.findall(r"```(?:python)?\s*\n(.*?)```", text, re.S)
+    if not blocks:
+        return None
+    try:
+        r = subprocess.run([sys.executable, "-c", blocks[-1]],
+                           capture_output=True, text=True, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        return None
+    lines = r.stdout.strip().splitlines()
+    return lines[-1] if lines else None
+
+
+def code_answer(out, statement):
+    """Printed value -> canonical answer; float noise like 0.30000000000000004 is cleaned."""
+    if out is None:
+        return None
+    s = out.strip().replace(",", ".")
+    try:
+        f = Fraction(s).limit_denominator(10**7)
+    except (ValueError, ZeroDivisionError):
+        return to_target_format(extract_answer(s), statement)
+    return to_target_format(canon(f), statement)
