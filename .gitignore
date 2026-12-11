@@ -3,3 +3,4 @@ outputs/*.jsonl
 __pycache__/
 .ipynb_checkpoints/
 !outputs/sft_data.jsonl
+models/

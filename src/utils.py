@@ -30,6 +30,11 @@ def round_to(x, unit):
     q = Fraction(x) / Fraction(unit)
     return math.floor(q + Fraction(1, 2)) * Fraction(unit)
 '''
+PRELUDE_V4 = PRELUDE_V3 + '''
+_gcd, _lcm = math.gcd, math.lcm
+math.gcd = lambda *a: _gcd(*(int(x) for x in a))   # accept whole-valued Fractions
+math.lcm = lambda *a: _lcm(*(int(x) for x in a))
+'''
 
 def canon(x):
     """Convert an answer to the canonical competition format; None if not a number."""
@@ -120,11 +125,12 @@ def run_generation(model, inp, out, overwrite=False, **kw):
     env = {**os.environ,
         "VLLM_LOGGING_LEVEL": "WARNING",
         "VLLM_ATTENTION_BACKEND": "FLASH_ATTN",   # avoid FlashInfer JIT on this GPU
-        "FLASHINFER_CUDA_ARCH_LIST": "12.0"}     # fallback if FlashInfer is still used
+        "FLASHINFER_CUDA_ARCH_LIST": "12.0",     # fallback if FlashInfer is still used
+        "PYTORCH_CUDA_ALLOC_CONF": "expandable_segments:True"}
     res = subprocess.run(cmd, capture_output=True, text=True, env=env)
     if res.returncode != 0:
-        lines = [l for l in res.stderr.splitlines() if "Error" in l or "error" in l]
-        print("\n".join(lines[:15]))
+        print("return code:", res.returncode)
+        print(res.stderr[-1500:])
         raise RuntimeError("generation failed")
     print(res.stdout.strip().splitlines()[-1])
 

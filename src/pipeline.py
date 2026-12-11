@@ -42,7 +42,7 @@ POT_RULES_V4 = POT_RULES_V3.replace(
 assert POT_RULES_V4 != POT_RULES_V3
 
 VERSIONS = {2: (POT_RULES, PRELUDE), 3: (POT_RULES_V3, PRELUDE_V3), 4: (POT_RULES_V4, PRELUDE_V4)}
-
+VERSIONS[5] = (POT_RULES_V4, PRELUDE_V4)  # v4 rules without the one-shot example (fine-tuned model)
 # hand-written format example (not from the dataset)
 EX_Q = ("У магазині було 12,5 кг цукру. Продали 3,75 кг, а решту розклали порівну "
         "в 5 пакетів. Скільки кілограмів цукру в одному пакеті?")
@@ -65,9 +65,11 @@ def _key(model):
 
 def build_pot(statement, version=2):
     rules = VERSIONS[version][0]
+    task = [{"role": "user", "content": rules.format(q=statement)}]
+    if version == 5:
+        return task
     return [{"role": "user", "content": rules.format(q=EX_Q)},
-            {"role": "assistant", "content": EX_A},
-            {"role": "user", "content": rules.format(q=statement)}]
+            {"role": "assistant", "content": EX_A}] + task
 
 def solve_cot(model, df, tag, max_tokens=768):
     inp, out = OUTPUTS / f"{tag}_cot_prompts.jsonl", OUTPUTS / f"{tag}_{_key(model)}_cot.jsonl"
@@ -81,10 +83,9 @@ def solve_pot(model, df, tag, version=2, max_tokens=768):
     k, prelude, v = _key(model), VERSIONS[version][1], f"pot{version}"
     inp, out = OUTPUTS / f"{tag}_{v}_prompts.jsonl", OUTPUTS / f"{tag}_{k}_{v}.jsonl"
     write_prompts(df, lambda r: build_pot(r.statement, version), inp)
-    run_generation(model, fix_inp, fix_out, max_tokens=max_tokens, batch_size=4)
+    run_generation(model, inp, out, max_tokens=max_tokens)
     outs = load_outputs(out)
     res = {i: exec_code(outs[i][0], prelude=prelude) for i in df.id}
-
     bad = df[[res[i][1] is not None for i in df.id]]
     if len(bad):
         fix_inp = OUTPUTS / f"{tag}_{k}_{v}_fix_prompts.jsonl"
