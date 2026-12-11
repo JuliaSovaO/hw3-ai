@@ -9,6 +9,18 @@ SPLITS = ROOT / "splits"
 OUTPUTS = ROOT / "outputs"
 IMAGES = ROOT / "images"
 
+PRELUDE = '''
+import math
+from fractions import Fraction
+from decimal import Decimal, ROUND_HALF_UP
+
+def round_half_up(x, ndigits=0):
+    """School rounding: ndigits=-1 tens, -2 hundreds, 1 tenths."""
+    if isinstance(x, Fraction):
+        x = Decimal(x.numerator) / Decimal(x.denominator)
+    r = Decimal(str(x)).quantize(Decimal(1).scaleb(-ndigits), rounding=ROUND_HALF_UP)
+    return int(r) if ndigits <= 0 else r
+'''
 
 def canon(x):
     """Convert an answer to the canonical competition format; None if not a number."""
@@ -131,3 +143,18 @@ def code_answer(out, statement):
     except (ValueError, ZeroDivisionError):
         return to_target_format(extract_answer(s), statement)
     return to_target_format(canon(f), statement)
+
+def exec_code(text, timeout=5):
+    """Run the last ```python block after PRELUDE; return (last printed line, error or None)."""
+    blocks = re.findall(r"```(?:python)?\s*\n(.*?)```", text, re.S)
+    if not blocks:
+        return None, "no python code block found"
+    try:
+        r = subprocess.run([sys.executable, "-c", PRELUDE + "\n" + blocks[-1]],
+                           capture_output=True, text=True, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        return None, "timeout"
+    if r.returncode != 0:
+        return None, (r.stderr.strip().splitlines() or ["error"])[-1]
+    lines = r.stdout.strip().splitlines()
+    return (lines[-1], None) if lines else (None, "nothing was printed")
