@@ -1,7 +1,7 @@
 """Prompts and solving pipelines shared by validation and test notebooks."""
 from pathlib import Path
 
-from utils import (OUTPUTS, write_prompts, load_outputs, run_generation,
+from utils import (OUTPUTS, PRELUDE, PRELUDE_V3, write_prompts, load_outputs, run_generation,
                    extract_answer, to_target_format, exec_code, code_answer)
 
 COT = ("Розв'яжи задачу з математики для 5 класу. Міркуй коротко крок за кроком, "
@@ -20,6 +20,23 @@ POT_RULES = (
     "- Кожен крок підпиши коротким коментарем.\n\n"
     "Задача: {q}"
 )
+POT_RULES_V3 = (
+    "Розв'яжи задачу з математики для 5 класу: напиши код Python в одному блоці ```python```.\n"
+    "Правила:\n"
+    "- Fraction, math і функція round_to(x, unit) вже імпортовані. Decimal і float не використовуй.\n"
+    "- Десяткові числа з умови записуй рядком з крапкою: Fraction(\"2.5\").\n"
+    "- Степінь пиши через **, НСД і НСК рахуй через math.gcd і math.lcm.\n"
+    "- Округлення: round_to(x, 10) до десятків, round_to(x, 100) до сотень, "
+    "round_to(x, 1000) до тисяч, round_to(x, Fraction(\"0.1\")) до десятих.\n"
+    "- Одиниці: 1 т = 10 ц = 1000 кг, 1 ц = 100 кг, 1 кг = 1000 г; 1 км = 1000 м, "
+    "1 м = 10 дм = 100 см = 1000 мм; 1 доба = 24 год, 1 год = 60 хв, 1 хв = 60 с.\n"
+    "- Наприкінці надрукуй одне число: print(answer). Якщо питають частину результату "
+    "(чисельник, знаменник, цілу частину, частку, остачу), друкуй саме її.\n"
+    "- Кожен крок підпиши коротким коментарем.\n\n"
+    "Задача: {q}"
+)
+
+VERSIONS = {2: (POT_RULES, PRELUDE), 3: (POT_RULES_V3, PRELUDE_V3)}
 
 # hand-written format example (not from the dataset)
 EX_Q = ("У магазині було 12,5 кг цукру. Продали 3,75 кг, а решту розклали порівну "
@@ -41,40 +58,33 @@ def _key(model):
     return Path(model).name if "/" in model else model
 
 
-def build_pot(statement):
-    return [{"role": "user", "content": POT_RULES.format(q=EX_Q)},
+def build_pot(statement, version=2):
+    rules = VERSIONS[version][0]
+    return [{"role": "user", "content": rules.format(q=EX_Q)},
             {"role": "assistant", "content": EX_A},
-            {"role": "user", "content": POT_RULES.format(q=statement)}]
+            {"role": "user", "content": rules.format(q=statement)}]
 
 
-def solve_cot(model, df, tag, max_tokens=768):
-    inp, out = OUTPUTS / f"{tag}_cot_prompts.jsonl", OUTPUTS / f"{tag}_{_key(model)}_cot.jsonl"
-    write_prompts(df, lambda r: COT.format(q=r.statement), inp)
-    run_generation(model, inp, out, max_tokens=max_tokens)
-    outs = load_outputs(out)
-    return {i: to_target_format(extract_answer(outs[i][0]), s) for i, s in zip(df.id, df.statement)}
-
-
-def solve_pot(model, df, tag, max_tokens=768):
+def solve_pot(model, df, tag, version=2, max_tokens=768):
     """PoT with one repair round: failed code is sent back to the model with the error."""
-    k = _key(model)
-    inp, out = OUTPUTS / f"{tag}_pot2_prompts.jsonl", OUTPUTS / f"{tag}_{k}_pot2.jsonl"
-    write_prompts(df, lambda r: build_pot(r.statement), inp)
+    k, prelude, v = _key(model), VERSIONS[version][1], f"pot{version}"
+    inp, out = OUTPUTS / f"{tag}_{v}_prompts.jsonl", OUTPUTS / f"{tag}_{k}_{v}.jsonl"
+    write_prompts(df, lambda r: build_pot(r.statement, version), inp)
     run_generation(model, inp, out, max_tokens=max_tokens)
     outs = load_outputs(out)
-    res = {i: exec_code(outs[i][0]) for i in df.id}
+    res = {i: exec_code(outs[i][0], prelude=prelude) for i in df.id}
 
     bad = df[[res[i][1] is not None for i in df.id]]
     if len(bad):
-        fix_inp = OUTPUTS / f"{tag}_{k}_pot2_fix_prompts.jsonl"
-        fix_out = OUTPUTS / f"{tag}_{k}_pot2_fix.jsonl"
-        write_prompts(bad, lambda r: build_pot(r.statement) + [
+        fix_inp = OUTPUTS / f"{tag}_{k}_{v}_fix_prompts.jsonl"
+        fix_out = OUTPUTS / f"{tag}_{k}_{v}_fix.jsonl"
+        write_prompts(bad, lambda r: build_pot(r.statement, version) + [
             {"role": "assistant", "content": outs[r.id][0]},
             {"role": "user", "content": FIX.format(err=res[r.id][1])}], fix_inp)
         run_generation(model, fix_inp, fix_out, max_tokens=max_tokens)
         fixed = load_outputs(fix_out)
         for i in bad.id:
-            res[i] = exec_code(fixed[i][0])
+            res[i] = exec_code(fixed[i][0], prelude=prelude)
 
     ans = {i: code_answer(res[i][0], s) for i, s in zip(df.id, df.statement)}
     stats = {"failed_first": len(bad), "still_failed": sum(v is None for v in ans.values())}

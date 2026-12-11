@@ -21,6 +21,15 @@ def round_half_up(x, ndigits=0):
     r = Decimal(str(x)).quantize(Decimal(1).scaleb(-ndigits), rounding=ROUND_HALF_UP)
     return int(r) if ndigits <= 0 else r
 '''
+PRELUDE_V3 = '''
+import math
+from fractions import Fraction
+
+def round_to(x, unit):
+    """School rounding (half up) to a place value: unit=10, 100, 1000 or Fraction("0.1")."""
+    q = Fraction(x) / Fraction(unit)
+    return math.floor(q + Fraction(1, 2)) * Fraction(unit)
+'''
 
 def canon(x):
     """Convert an answer to the canonical competition format; None if not a number."""
@@ -144,13 +153,13 @@ def code_answer(out, statement):
         return to_target_format(extract_answer(s), statement)
     return to_target_format(canon(f), statement)
 
-def exec_code(text, timeout=5):
+def exec_code(text, timeout=5, prelude=PRELUDE):
     """Run the last ```python block after PRELUDE; return (last printed line, error or None)."""
     blocks = re.findall(r"```(?:python)?\s*\n(.*?)```", text, re.S)
     if not blocks:
         return None, "no python code block found"
     try:
-        r = subprocess.run([sys.executable, "-c", PRELUDE + "\n" + blocks[-1]],
+        r = subprocess.run([sys.executable, "-c", prelude + "\n" + blocks[-1]],
                            capture_output=True, text=True, timeout=timeout)
     except subprocess.TimeoutExpired:
         return None, "timeout"
