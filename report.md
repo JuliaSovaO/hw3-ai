@@ -19,7 +19,7 @@ All comparisons use one stratified validation split of 300 train problems (seed 
 
 Table A1 compares both models. Zero-shot gives 0.560 (Gemma) and 0.337 (MamayLM), chain-of-thought 0.850 and 0.757. Few-shot with three same-skill examples is worse (0.733), because the examples show only intermediate values and the models stop reasoning. With program-of-thought (PoT) [1] the model writes code that I run: 0.827 and 0.823, with about 20 crashes from library misuse like `Fraction(604.7, 10)`.
 
-I improved PoT from the validation errors. v2 adds a prelude with imports and a school rounding helper, rules, one example and a repair round (0.880 and 0.897). v3 simplifies the helper to `round_to(x, unit)` and adds a unit table (N-ROUND 0.25 to 0.92), but breaks F-REDUCE because `math.gcd` rejects `Fraction`. v4 fixes this without beating v3. CoT as a fallback when the code fails adds 1 to 3 points (Gemma PoT v3: 0.943). A majority vote over PoT v2 to v4 and CoT of the same model (self-consistency [2]) gives **0.953**, my best prompting result. The repair round fixed only 1 of 18 crashes, and after v4 I stopped tuning prompts to avoid overfitting the validation split. Unlike the reference, MamayLM was weaker than Gemma with CoT, but with PoT both models are close.
+I improved PoT from the validation errors. v2 adds a prelude with imports and a school rounding helper, rules, one example and a repair round (0.880 and 0.897). v3 simplifies the helper to `round_to(x, unit)` and adds a unit table (N-ROUND 0.25 to 0.92), but breaks F-REDUCE because `math.gcd` rejects `Fraction`. v4 fixes this without beating v3. CoT as a fallback when the code fails adds 1 to 3 points (Gemma PoT v3: 0.943). A majority vote over PoT v2 to v4 and CoT of the same model (self-consistency [2]) gives **0.953**, my best prompting result. The repair round fixed only 1 of 18 crashes, and after v4 I stopped tuning prompts to avoid overfitting the validation split.
 
 ## Error analysis
 
@@ -34,8 +34,6 @@ With the same short prompt, accuracy rises from 0.800 to **0.963** and crashes d
 ## Final model
 
 Pipeline: short PoT prompt, greedy generation with the fine-tuned Gemma, code execution with the prelude, CoT fallback, answer normalization. Run instructions are in Appendix A3.
-
-[1] Chen et al., Program of Thoughts Prompting, 2022. [2] Wang et al., Self-Consistency, 2022. [3] Zelikman et al., STaR, 2022. [4] Dettmers et al., QLoRA, 2023.
 
 ## Appendix
 
@@ -106,3 +104,5 @@ hf auth login
 ```
 
 Put the competition CSV files into `data/` and run the notebooks in order: `01_data` (analysis, validation split), `02_prompting` (prompting experiments), `03_sft_data` (fine-tuning data), `04_finetune` (training, evaluation, upload to Hugging Face), `05_submission` (test predictions). Raw generations (`outputs/*.jsonl`) are not in the repository, so the notebooks generate them again. For the final submission only, run `hf download yuljanvg/gemma-3-4b-it-ukr-math-pot-lora --local-dir models/gemma-pot4-sft` and then `05_submission`.
+
+**References.** [1] Chen et al., Program of Thoughts Prompting, 2022. [2] Wang et al., Self-Consistency Improves Chain of Thought Reasoning, 2022. [3] Zelikman et al., STaR: Bootstrapping Reasoning With Reasoning, 2022. [4] Dettmers et al., QLoRA: Efficient Finetuning of Quantized LLMs, 2023.
